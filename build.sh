@@ -190,7 +190,8 @@ for d in "$KIT"/modules/*/ "$BOARD"/modules/*/; do
 	echo "=== building modules/$m ==="
 	cp -r "$d" "$BUILD/ext/$m"
 	"${MK[@]}" M="$BUILD/ext/$m" HIBY_MODEL="$MODEL" modules
-	cp "$BUILD/ext/$m"/*.ko "$MODDIR/"
+	# a module may build its .ko in subfolders (boards/r1/modules/aic8800)
+	find "$BUILD/ext/$m" -name '*.ko' -exec cp {} "$MODDIR/" \;
 done
 if ls "$MODDIR"/*.ko >/dev/null 2>&1; then
 	echo "=== module symbols not found in the kernel, the other modules or the HiBy modules ==="

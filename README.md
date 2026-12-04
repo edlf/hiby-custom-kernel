@@ -13,6 +13,7 @@ On both players the resulting kernel:
 - **uses the board's original device tree**, byte for byte;
 - **adds what the stock kernel lacks:** compressed swap in RAM (zram, LZ4), about 1.1 MB of RAM freed and the deadline I/O scheduler;
 - **can replace the closed Wi-Fi/Bluetooth driver** `cywdhd.ko` with mainline `brcmfmac` and a small open board module, `bcm_wlbt_power` (see [Wi-Fi and Bluetooth](#wi-fi-and-bluetooth-without-cywdhd));
+- **on the R1 units with the AIC chip, can replace the closed `aic8800_bsp.ko`, `aic8800_fdrv.ko` and `aic8800_btlpm.ko`** with AICSemi's open driver (see [The AIC8800 of the later R1](#the-aic8800-of-the-later-r1)); built and checked against the stock modules, not yet run on a player;
 - **comes with open sources for thirty-eight of HiBy's closed modules**, drop-in replacements with the same file names, parameters and behaviour: the two sound card drivers, the I2S, PWM, I2C, LCD and MMC/SD controllers, the DACs of both boards, the R3 Pro II's HBC3000 FPGA, the panels and touch panels of both boards, the fuel gauge, the R3 Pro II's charger, the AXP2101 PMIC of both boards (regulators, and the R1's charger), the efuse, the ADC, the DAC's I2C bus, the GPIO keys, the reserved-memory manager, the helpers the other modules link against and fifteen smaller ones (see [Open HiBy modules](#open-hiby-modules)).
 
 Working on both players: boot, display and touch, audio (3.5 mm, the R3 Pro II's balanced output, DSD), Wi-Fi, Bluetooth, microSD, USB (ADB, mass storage, USB DAC, OTG), charging and LEDs.
@@ -201,6 +202,16 @@ A player that checks for `wlan0` to decide whether the device has Wi-Fi should a
 
 To go back to `cywdhd`, leave the four changes and the three modules out.
 
+### The AIC8800 of the later R1
+R1 units with an X1600EN (SoC id `0x4a00`) or X1600HN (`0x4900`) have an AIC8800D80 combo (sold as "AIC8800D40") in place of the BCM chip, which HiBy drives with three closed modules. `boards/r1/modules/aic8800` builds open ones with the same file names from AICSemi's SDIO driver, as published in [radxa-pkg/aic8800](https://github.com/radxa-pkg/aic8800) (RELEASE_DATE `2026_0123`; the stock modules are `2026_0509`), with an Ingenic layer, `aic8800_bsp/aic_ingenic.c`, redone after the stock module:
+
+- the same parameters, exported symbols, SDIO aliases, "depends" and vermagic as the stock modules, and no import they lack, so the stock `aic8800_bsp.r1` and `aic8800_fdrv.load` load them unchanged;
+- the power sequence of the stock module: 32 kHz LPO from `soc_utils.ko`, `REG_ON` on `gpio_wlan_reg_on`, then `jzmmc_manual_detect()` of `soc_msc.ko`; `early_power_off` holds the chip off from load, and a reboot notifier drops `REG_ON`. One difference: at power off the card is first taken out of the MMC core, so the next power on enumerates it afresh;
+- HiBy's additions: `fw_poll_us` (the SDIO interrupt handler run every 100-5000 us during the firmware download, as `soc_msc` has no SDIO interrupt on this controller), the `[AIC_FW]` and `[AIC_POWER]` log lines, and in `aic8800_fdrv` `disable_5g`, `busirq_thread_prio` and `ic_temp` (accepted, not used);
+- firmware from the stock `/lib/firmware/aic8800d40_sdio_fw`.
+
+`aic8800_fdrv.ko` is built only when `CFG80211` is set, as on both boards. `boards/r1/modules/aic8800/README.md` has the details. These modules have been built and compared with the stock ones, not run on a player: to try them, copy the three `.ko` over the stock ones in `/module_driver` on an R1 with the AIC chip.
+
 ## The sound card
 `boards/MODEL/modules/x1600_hiby_MODEL_sound_card/` holds an open source for the board's ASoC machine driver, the module that ties the X1600 I2S controller (`soc_aic.ko`) to the DAC. Its `.ko` has the vendor module's file name and replaces it in `/module_driver`; the stock `x1600_hiby_MODEL_sound_card.sh` loads it unchanged.
 
@@ -254,6 +265,7 @@ Open sources for closed modules of the stock firmware. Each `.ko` has the vendor
 | `utils.ko` | `modules/utils` | both | the helpers the other HiBy modules link against: pin names (`str_to_gpio()`, `gpio_to_str()`, the `param_gpio_ops` parameter type), `gpio_set_func()`, word splitting (`str_to_words()`), `i2c_register_device()`, `spi_register_device()`, `local_clock_us/ms()`, the `param_pmu_ops` parameter type of the PMU drivers, and `/dev/log_manager`, a ring of timestamped records |
 | `soc_gpio.ko` | `modules/soc_gpio` | both | `/dev/gpio`: the function, pull and level of a pin, by name, through ioctls |
 | `sa_hgl_dma.ko` | `modules/sa_hgl_dma` | both | `/dev/sa_hgl_dma`: a block from `rmem_manager.ko` that a program maps, and 2D copies out of it by the DMA controller, one per write |
+| `aic8800_bsp.ko`, `aic8800_fdrv.ko`, `aic8800_btlpm.ko` | `boards/r1/modules/aic8800` | R1 (AIC chip) | the AIC8800D80 Wi-Fi/Bluetooth combo: power, firmware download and SDIO bus, the cfg80211 driver, and the Bluetooth sleep control. Not checked in the emulator: see [The AIC8800 of the later R1](#the-aic8800-of-the-later-r1) |
 | `soc_aic.ko` | `modules/soc_aic` | both | the X1600 AIC (I2S controller) as the ASoC CPU DAI and platform `ingenic-aic`: its pins and clocks, the PCM over cyclic DMA (an hrtimer for playback, a copy thread for capture), the period of silence before the first playback, `aic_slave_trigger()` for the sound cards, and `aic_playback_hooks()` for a codec that has to be quiet while the clocks stop and start |
 | `soc_pwm.ko` | `modules/soc_pwm` | both | the eight channels of the X1600 PWM controller: `pwm2_request()`, `pwm2_config()`, `pwm2_set_level()` and `pwm2_release()` for the backlight and the R1's LEDs, waveforms played by DMA, and `/dev/jz_pwm` with its ioctls |
 | `soc_i2c.ko` | `modules/soc_i2c` | both | the two X1600 I2C controllers as adapters 0 and 1, the buses of the on-board chips such as the touch panel: pins and speed from the `i2cN_*` parameters, transfers through the FIFOs from the interrupt handler, the controller clock on only during a transfer |
